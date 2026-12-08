@@ -80,7 +80,7 @@ function route() {
 function renderLogin() {
   if (state.client) return go('#/home');
   const last = JSON.parse(localStorage.getItem(LAST) || '{}');
-  let authType = last.authType || 'password';
+  let authType = last.authType || 'apikey';
 
   app.innerHTML = `
     <div class="login">
@@ -96,8 +96,8 @@ function renderLogin() {
           <div class="hint">For MAS 8 use the Manage URL, e.g. https://main.manage.mas.company.com/maximo</div>
         </label>
         <div class="segmented" role="tablist">
-          <button type="button" data-auth="password">User &amp; password</button>
           <button type="button" data-auth="apikey">API key</button>
+          <button type="button" data-auth="password">User &amp; password</button>
         </div>
         <div id="pwFields">
           <label class="field"><span>User name</span>
@@ -105,12 +105,13 @@ function renderLogin() {
           </label>
           <label class="field"><span>Password</span>
             <div class="input">${icon('lock')}<input id="pass" type="password" autocomplete="current-password"><button type="button" class="peek" data-peek="pass" aria-label="Show password">${icon('eye')}</button></div>
+            <div class="hint">Works with Maximo 7.6 native sign-in. MAS 8 and 9 single sign-on needs an API key.</div>
           </label>
         </div>
         <div id="keyFields">
           <label class="field"><span>API key</span>
             <div class="input">${icon('key')}<input id="apikey" type="password" autocomplete="off"><button type="button" class="peek" data-peek="apikey" aria-label="Show API key">${icon('eye')}</button></div>
-            <div class="hint">Create one in Maximo: Administration &gt; API Keys.</div>
+            <div class="hint">Needed for MAS 8 and 9. Create one in Manage with the API Keys application (search for &quot;API Keys&quot; in the menu).</div>
           </label>
         </div>
         ${servedByAppServer || isNative ? '' : '<div class="hint" style="margin:-6px 0 16px">Your Maximo server must allow this site (CORS), or run the app with <code>npm start</code> to use its proxy.</div>'}
@@ -163,6 +164,7 @@ function renderLogin() {
       await client.login();
       state.client = client;
       config.baseUrl = client.baseUrl;
+      config.route = client.route;
       localStorage.setItem(LAST, JSON.stringify({ baseUrl: client.baseUrl, authType, username: config.username, useProxy: config.useProxy }));
       saveSession(config);
       go('#/home');

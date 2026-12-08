@@ -35,9 +35,11 @@ Use **Explore with demo data** to try every screen without a Maximo server.
 
 - **Maximo URL**: the Manage URL, e.g. `https://main.manage.mas.company.com/maximo`.
   A pasted UI link (`.../maximo/ui/?event=...`) is trimmed to `/maximo` automatically.
-- **User & password**: sends the `maxauth` header. Works when Maximo uses native authentication.
-- **API key**: sends the `apikey` header. Recommended for MAS 8, where sign-in usually goes through
-  OIDC/SSO and `maxauth` is not accepted. Create a key in Maximo under *Administration > API Keys*.
+- **API key** (default): sends the `apikey` header. Required for MAS 8 and 9, where sign-in goes
+  through MAS single sign-on. Create a key in Manage with the *API Keys* application.
+- **User & password**: sends the `maxauth` header. Works only with Maximo 7.6 native authentication.
+- The app calls `/maximo/api/...` first and falls back to `/maximo/oslc/...`. On MAS, `/oslc` is
+  behind single sign-on and returns the login page to apps, while `/api` accepts API keys.
 - **Connect through the app server** (on by default): requests go to `/proxy/...` on `server.js`,
   which forwards them to Maximo. This avoids browser CORS errors. Turn it off only if your Maximo
   server allows CORS from the app's origin (system property `mxe.oslc.aclalloworigin`).
@@ -63,11 +65,11 @@ a custom object structure (for example `MXAPIWODETAIL`) or add fields there.
 
 | Action | Request |
 | --- | --- |
-| Sign in | `GET /oslc/whoami?lean=1` |
-| List | `GET /oslc/os/<os>?lean=1&oslc.select=...&oslc.where=...&oslc.orderBy=...&oslc.pageSize=20&collectioncount=1` |
+| Sign in | `GET /api/whoami?lean=1` (falls back to `/oslc`) |
+| List | `GET /api/os/<os>?lean=1&oslc.select=...&oslc.where=...&oslc.orderBy=...&oslc.pageSize=20&collectioncount=1` |
 | Search | `oslc.searchTerms`, falling back to a `like` on the key field when the object structure has no search attributes |
 | Details | `GET <record href>?lean=1&oslc.select=*` |
-| Create SR | `POST /oslc/os/mxapisr?lean=1` |
+| Create SR | `POST /api/os/mxapisr?lean=1` |
 | Change status | `POST <record href>?lean=1&action=wsmethod:changeStatus` with `x-method-override: PATCH` |
 
 Status changes follow Maximo's own rules: if a status is not allowed from the current one,
