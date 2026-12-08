@@ -33,6 +33,17 @@ Use **Explore with demo data** to try every screen without a Maximo server.
 
 ## Signing in
 
+There are two ways to sign in.
+
+- **Shared admin key, sign in by user ID** (the default screen): an administrator saves
+  the Manage URL and an admin API key once per device in **Server settings**. Users then
+  enter only their user ID. The app creates a short-lived key for that user, so Maximo
+  applies the user's own security and sites, and records show the real user. A site
+  picker lists the user's sites. Read [docs/SHARED-ADMIN-KEY.md](docs/SHARED-ADMIN-KEY.md)
+  for the Maximo setup and the risks, including that there is **no password check**.
+- **Personal API key** (*Use a personal API key instead*), described below.
+
+
 - **Maximo URL**: the Manage URL, e.g. `https://main.manage.mas.company.com/maximo`.
   A pasted UI link (`.../maximo/ui/?event=...`) is trimmed to `/maximo` automatically.
 - **API key** (default): sends the `apikey` header. Required for MAS 8 and 9, where sign-in goes

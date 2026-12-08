@@ -48,6 +48,8 @@ export class MaximoClient {
     this.useProxy = !!useProxy;
     this.route = route || 'api';
     this.user = null;
+    this.site = '';      // chosen site: lists and new records use it ('' = all the user's sites)
+    this.sites = [];     // [{ siteid, description, orgid }] the user may work in
   }
 
   url(path, params) {
@@ -150,7 +152,7 @@ export class MaximoClient {
   }
 
   listParams(mod, { search, status, page, pageSize = 20, countOnly } = {}) {
-    const where = [mod.where, status && `status="${status}"`].filter(Boolean);
+    const where = [mod.where, status && `status="${status}"`, this.site && `siteid="${this.site}"`].filter(Boolean);
     const p = {
       lean: 1,
       'oslc.select': mod.select.join(','),
@@ -211,3 +213,95 @@ export class MaximoClient {
     });
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Shared admin key: users sign in by user ID                          */
+/* ------------------------------------------------------------------ */
+//
+// The admin API key is used only to create a short-lived API key for the
+// user who signs in (MXAPIAPIKEY, Maximo 7.6.1.1+ / MAS). Every other call
+// then runs as that user, so Maximo applies the user's own security and site
+// access, and records show the real user. The key is deleted at sign-out.
+// Maximo has no API that checks a user's password with an API key, so the
+// user ID itself is not proven: see docs/SHARED-ADMIN-KEY.md.
+
+const USER_KEY_MINUTES = 720; // 12 hours
+
+export async function verifyAdminKey(setup) {
+  const admin = new MaximoClient({ ...setup, authType: 'apikey', apikey: setup.adminKey });
+  await admin.login();
+  return admin;
+}
+
+export async function signInWithUserId(setup, userid) {
+  const uid = String(userid || '').trim().toUpperCase();
+  if (!uid) throw new MaximoError('Enter your Maximo user ID.');
+  if (!/^[A-Z0-9_.@\-]+$/.test(uid)) throw new MaximoError('That user ID has characters Maximo does not allow.');
+  const admin = new MaximoClient({ ...setup, authType: 'apikey', apikey: setup.adminKey });
+
+  // 1. Create a key for the user. If Maximo refuses (most often because the
+  //    user already has a key), reuse the user's existing key instead.
+  let key;
+  let keyHref = '';
+  let reused = false;
+  try {
+    const created = await admin.request('os/mxapiapikey', {
+      method: 'POST',
+      params: { lean: 1 },
+      body: { userid: uid, expiration: USER_KEY_MINUTES },
+      headers: { properties: '*' },
+    });
+    key = created?.apikey;
+    keyHref = created?.href || '';
+  } catch (e) {
+    if (e.status === 401 || e.html) {
+      throw new MaximoError('The admin API key in Server settings was not accepted. Ask your administrator to check it.');
+    }
+    const found = await admin.request('os/mxapiapikey', {
+      params: { lean: 1, 'oslc.select': 'apikey,userid,expiration', 'oslc.where': `userid="${uid}"` },
+    }).catch(() => null);
+    key = found?.member?.[0]?.apikey;
+    reused = !!key;
+    if (!key) {
+      throw new MaximoError(/BMXAA\d+E/.test(e.message)
+        ? `Could not sign in as ${uid}: ${e.message}`
+        : `${uid} is not a Maximo user, or the admin key cannot create API keys.`);
+    }
+  }
+  if (!key) throw new MaximoError('Maximo did not return a key for this user. Make sure the APIKEY attribute is readable in the MXAPIAPIKEY object structure.');
+
+  // 2. From here on, act as the user.
+  const user = new MaximoClient({ ...setup, authType: 'apikey', apikey: key, route: admin.route });
+  try {
+    await user.login();
+  } catch (e) {
+    throw new MaximoError(`${uid} cannot sign in: ${e.message} The user may be inactive or blocked.`);
+  }
+  user.username = uid;
+  user.keyInfo = { href: keyHref, reused };
+  await user.loadSites();
+  return user;
+}
+
+export async function revokeUserKey(setup, keyInfo) {
+  if (!keyInfo?.href || keyInfo.reused) return;
+  const admin = new MaximoClient({ ...setup, authType: 'apikey', apikey: setup.adminKey });
+  await admin.request(admin.hrefPath(keyInfo.href), { method: 'DELETE' }).catch(() => {});
+}
+
+// Sites the user may work in. Uses the MXMOBILE_PROFILE automation script
+// (docs/maximo/MXMOBILE_PROFILE.py) when it is installed; otherwise falls back
+// to the user's default site.
+MaximoClient.prototype.loadSites = async function loadSites() {
+  let sites = [];
+  try {
+    const p = await this.request('script/MXMOBILE_PROFILE', { method: 'POST', params: { lean: 1 } });
+    sites = (p?.sites || []).filter((x) => x?.siteid);
+    if (p?.defsite && !this.user.defsite) this.user.defsite = p.defsite;
+  } catch { /* script not installed */ }
+  if (!sites.length && this.user.defsite) sites = [{ siteid: this.user.defsite, description: '', orgid: '' }];
+  this.sites = sites;
+  this.sitesFromScript = sites.length > 1 || (sites.length === 1 && sites[0].description !== '');
+  this.site = sites.find((x) => x.siteid === this.user.defsite)?.siteid || sites[0]?.siteid || '';
+  return sites;
+};
