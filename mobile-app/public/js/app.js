@@ -14,8 +14,12 @@ const state = {
   counts: {},
 };
 
-// Served by our dev server (which has the /proxy route)? Then default to the proxy.
-const servedByAppServer = location.protocol.startsWith('http');
+// Served by our app server (which has the /proxy route)? Then offer the proxy.
+// On static hosting (GitHub Pages, a native shell) there is no proxy.
+let servedByAppServer = false;
+const proxyCheck = fetch('/proxy/ping', { cache: 'no-store' })
+  .then((r) => r.ok && r.json()).then((j) => { servedByAppServer = !!j?.ok; })
+  .catch(() => {});
 
 /* ------------------------------------------------------------------ */
 /* Session                                                             */
@@ -106,6 +110,7 @@ function renderLogin() {
             <div class="hint">Create one in Maximo: Administration &gt; API Keys.</div>
           </label>
         </div>
+        ${servedByAppServer ? '' : '<div class="hint" style="margin:-6px 0 16px">Your Maximo server must allow this site (CORS), or run the app with <code>npm start</code> to use its proxy.</div>'}
         <label class="check ${servedByAppServer ? '' : 'hidden'}"><input id="proxy" type="checkbox" ${last.useProxy ?? true ? 'checked' : ''}>
           <span>Connect through the app server<small>Use this if Maximo blocks the browser (CORS).</small></span></label>
         <button class="btn" id="signIn" type="submit">Sign in</button>
@@ -545,7 +550,7 @@ function renderNewSR(mod) {
 
 restoreSession();
 window.addEventListener('hashchange', route);
-route();
+proxyCheck.finally(route);
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

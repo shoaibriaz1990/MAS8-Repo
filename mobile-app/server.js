@@ -93,6 +93,10 @@ async function serveStatic(req, res) {
 }
 
 http.createServer((req, res) => {
+  if (req.url === '/proxy/ping') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end('{"ok":true}');
+  }
   if (req.url.startsWith('/proxy/')) return proxy(req, res);
   return serveStatic(req, res);
 }).listen(PORT, () => {
