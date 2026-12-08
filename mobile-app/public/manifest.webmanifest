@@ -1,0 +1,11 @@
+{
+  "name": "Maximo Mobile",
+  "short_name": "Maximo",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b1f44",
+  "theme_color": "#0b1f44",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "maximo-mobile",
+  "version": "0.1.0",
+  "description": "Mobile web app for IBM Maximo (MAS 8): Service Requests, Work Orders, Assets, Locations, Purchase Requisitions and Purchase Orders over the Maximo REST (OSLC) API.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
