@@ -5,6 +5,11 @@
 //   apikey  -> "apikey: <key>" header (recommended for MAS 8)
 //   maxauth -> "maxauth: base64(user:password)" header (Maximo native auth only)
 //
+// Route: MAS 8 protects /maximo/oslc with its single sign-on, so requests there
+// without a browser session get the MAS login page (HTML) back. /maximo/api is
+// the same REST API without that container check, and is where API keys work.
+// We try /api first and fall back to /oslc (older 7.6 systems without /api).
+//
 // When useProxy is on, requests go to /proxy/... on the dev server, which
 // forwards them to the Maximo URL in the X-Maximo-Base header (avoids CORS).
 
@@ -20,6 +25,12 @@ export function normalizeBaseUrl(input) {
   if (!url) throw new MaximoError('Enter your Maximo URL');
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
   const u = new URL(url);
+  const first = u.hostname.split('.')[0].toLowerCase();
+  if (['home', 'admin', 'auth', 'api'].includes(first) && u.hostname.split('.').length > 2) {
+    throw new MaximoError(
+      `${u.hostname} looks like the MAS ${first} address, not Manage. Use the Manage URL, for example https://<workspace>.manage.<your domain>/maximo (open Manage from the MAS home page and copy the address up to /maximo).`,
+    );
+  }
   let path = u.pathname.replace(/\/+$/, '');
   // Accept a pasted UI link like https://host/maximo/ui/?event=loadapp...
   const i = path.toLowerCase().indexOf('/maximo');
@@ -28,27 +39,28 @@ export function normalizeBaseUrl(input) {
 }
 
 export class MaximoClient {
-  constructor({ baseUrl, authType, apikey, username, password, useProxy }) {
+  constructor({ baseUrl, authType, apikey, username, password, useProxy, route }) {
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.authType = authType;
     this.apikey = apikey;
     this.username = username;
     this.password = password;
     this.useProxy = !!useProxy;
+    this.route = route || 'api';
     this.user = null;
   }
 
   url(path, params) {
     const root = this.useProxy ? '/proxy' : this.baseUrl;
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';
-    return `${root}/${path.replace(/^\//, '')}${qs}`;
+    return `${root}/${this.route}/${path.replace(/^\//, '')}${qs}`;
   }
 
   // Turn a resource href from Maximo into a path we can call (direct or proxied).
   hrefPath(href) {
     const m = /\/(?:oslc|api)\/(os\/.+)$/.exec(href || '');
     if (!m) throw new MaximoError('This record has no link to open');
-    return 'oslc/' + m[1].split('?')[0];
+    return m[1].split('?')[0];
   }
 
   headers(extra = {}) {
@@ -57,6 +69,11 @@ export class MaximoClient {
     else h.maxauth = btoa(unescape(encodeURIComponent(`${this.username}:${this.password}`)));
     if (this.useProxy) h['X-Maximo-Base'] = this.baseUrl;
     return h;
+  }
+
+  // URL shown in error messages: no API key or password in it.
+  shownUrl(path) {
+    return `${this.baseUrl}/${this.route}/${path.replace(/^\//, '')}`;
   }
 
   async request(path, { method = 'GET', params, body, headers } = {}) {
@@ -72,27 +89,57 @@ export class MaximoClient {
       throw new MaximoError(
         this.useProxy
           ? 'Cannot reach the app server. Is it still running?'
-          : 'Cannot reach Maximo. Check the URL, your network/VPN, or turn on "Use proxy" (CORS).',
+          : `Cannot reach ${this.baseUrl}. Check the URL and your network or VPN${location.protocol.startsWith('http') && !window.Capacitor?.isNativePlatform?.() ? ', or the server may block this site (CORS)' : ''}.`,
         0,
       );
     }
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    const where = `${method} ${this.shownUrl(path)} → HTTP ${res.status}`;
+    if (text && data === null) {
+      // An HTML page: almost always the MAS / Maximo sign-in page.
+      const e = new MaximoError(`Maximo sent a web page instead of data (${where}). This is usually the sign-in page.`, res.status);
+      e.html = true;
+      throw e;
+    }
     if (!res.ok) {
       const err = data?.Error || data?.['oslc:Error'] || {};
-      let msg = err.message || err['oslc:message'] || `Maximo returned HTTP ${res.status}`;
-      if (res.status === 401) msg = 'Sign-in failed. Check your user name, password or API key.';
-      throw new MaximoError(msg, res.status);
-    }
-    if (text && data === null) {
-      throw new MaximoError('Maximo returned a page instead of data. The URL may point to a login page; check it ends in /maximo.');
+      let msg = err.message || err['oslc:message'] || 'Request failed';
+      if (res.status === 401) msg = `Sign-in was refused${err.message ? `: ${err.message}` : ''}. ${this.authType === 'apikey' ? 'Check that the API key is correct and active.' : 'Check your user name and password.'}`;
+      throw new MaximoError(`${msg} (${where})`, res.status);
     }
     return data;
   }
 
   async login() {
-    const who = await this.request('oslc/whoami', { params: { lean: 1 } });
+    // Try /api first (works with API keys on MAS 8/9 and Maximo 7.6.1+), then /oslc.
+    const routes = this.route === 'oslc' ? ['oslc', 'api'] : ['api', 'oslc'];
+    let first;
+    let who;
+    for (const route of routes) {
+      this.route = route;
+      try {
+        who = await this.request('whoami', { params: { lean: 1 } });
+        break;
+      } catch (e) {
+        first ||= e;
+        // Only another route can help with a sign-in page or a missing route.
+        if (!(e.html || e.status === 404)) throw e;
+      }
+    }
+    if (!who) {
+      if (first.html && this.authType === 'password') {
+        throw new MaximoError(
+          'This server uses MAS single sign-on, which does not accept a user name and password from apps. '
+          + 'Switch to "API key": create a key in Manage with the API Keys application and paste it here.',
+        );
+      }
+      if (first.html) {
+        throw new MaximoError(`${first.message} The API key was not accepted on /maximo/api or /maximo/oslc. Check that the key is active and that the URL is the Manage URL ending in /maximo.`);
+      }
+      throw first;
+    }
     this.user = {
       personid: who.personid || who.userid || this.username,
       displayname: who.displayname || who.personid || this.username,
@@ -120,14 +167,14 @@ export class MaximoClient {
   async list(mod, opts = {}) {
     let data;
     try {
-      data = await this.request(`oslc/os/${mod.os}`, { params: this.listParams(mod, opts) });
+      data = await this.request(`os/${mod.os}`, { params: this.listParams(mod, opts) });
     } catch (e) {
       // Some object structures have no search attributes: fall back to a "like" on the key.
       if (!opts.search || e.status === 401) throw e;
       const s = opts.search.replace(/"/g, '');
       const p = this.listParams(mod, { ...opts, search: '' });
       p['oslc.where'] = [p['oslc.where'], `${mod.id}="%${s}%"`].filter(Boolean).join(' and ');
-      data = await this.request(`oslc/os/${mod.os}`, { params: p });
+      data = await this.request(`os/${mod.os}`, { params: p });
     }
     const info = data?.responseInfo || {};
     return {
@@ -147,7 +194,7 @@ export class MaximoClient {
   }
 
   async create(mod, data) {
-    return this.request(`oslc/os/${mod.os}`, {
+    return this.request(`os/${mod.os}`, {
       method: 'POST',
       params: { lean: 1 },
       body: data,
