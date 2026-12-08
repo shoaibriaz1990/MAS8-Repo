@@ -14,9 +14,14 @@ Maximo server and works with six applications through the Maximo REST (OSLC JSON
 
 ![Screens](docs/screenshots.png)
 
+**Try it now:** https://shoaibriaz1990.github.io/MAS8-Repo/ (tap *Explore with demo data*).
+
+**Native apps:** Android APK and iOS TestFlight builds are produced by GitHub Actions. See
+[docs/MOBILE-BUILDS.md](docs/MOBILE-BUILDS.md).
+
 ## Run it
 
-Needs Node 18 or newer. No packages to install.
+Needs Node 24 or newer (the web server itself needs no packages).
 
 ```bash
 cd mobile-app
@@ -81,9 +86,13 @@ mobile-app/
   public/js/demo.js      sample data for demo mode
   public/js/ui.js        icons, formatting, toast
   public/sw.js           service worker (installable, app shell cached)
+  capacitor.config.json  native app settings (app ID, splash, native HTTP)
+  android/, ios/         native projects (Capacitor)
+  assets/                icon and splash sources
 ```
 
-## Next steps
+## Native apps
 
-To ship it as a native app, wrap `public/` with Capacitor (`npx cap init`, `npx cap add android/ios`).
-In a native shell there is no CORS, so turn off **Connect through the app server**.
+`android/` and `ios/` are Capacitor projects built from `public/`. In them, requests go to Maximo
+through native HTTP, so CORS doesn't apply and the proxy option is hidden. See
+[docs/MOBILE-BUILDS.md](docs/MOBILE-BUILDS.md).

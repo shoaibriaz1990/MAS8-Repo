@@ -16,8 +16,11 @@ const state = {
 
 // Served by our app server (which has the /proxy route)? Then offer the proxy.
 // On static hosting (GitHub Pages, a native shell) there is no proxy.
+// In the native iOS/Android app, Capacitor's native HTTP sends requests straight
+// to Maximo with no CORS limits, so the proxy is not needed there.
+const isNative = !!window.Capacitor?.isNativePlatform?.();
 let servedByAppServer = false;
-const proxyCheck = fetch('/proxy/ping', { cache: 'no-store' })
+const proxyCheck = isNative ? Promise.resolve() : fetch('/proxy/ping', { cache: 'no-store' })
   .then((r) => r.ok && r.json()).then((j) => { servedByAppServer = !!j?.ok; })
   .catch(() => {});
 
@@ -110,7 +113,7 @@ function renderLogin() {
             <div class="hint">Create one in Maximo: Administration &gt; API Keys.</div>
           </label>
         </div>
-        ${servedByAppServer ? '' : '<div class="hint" style="margin:-6px 0 16px">Your Maximo server must allow this site (CORS), or run the app with <code>npm start</code> to use its proxy.</div>'}
+        ${servedByAppServer || isNative ? '' : '<div class="hint" style="margin:-6px 0 16px">Your Maximo server must allow this site (CORS), or run the app with <code>npm start</code> to use its proxy.</div>'}
         <label class="check ${servedByAppServer ? '' : 'hidden'}"><input id="proxy" type="checkbox" ${last.useProxy ?? true ? 'checked' : ''}>
           <span>Connect through the app server<small>Use this if Maximo blocks the browser (CORS).</small></span></label>
         <button class="btn" id="signIn" type="submit">Sign in</button>
@@ -552,6 +555,6 @@ restoreSession();
 window.addEventListener('hashchange', route);
 proxyCheck.finally(route);
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !isNative) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
